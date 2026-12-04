@@ -1,4 +1,5 @@
 import os
+import re
 import msal
 import requests
 import math
@@ -125,6 +126,15 @@ def remove_controls(base_url, auth, target):
     new_bytes, report = strip_controls(content.content)
     if not report:
         print(f"[{target['path']}] Không tìm thấy form control/ActiveX nào để gỡ.")
+        # Ghi lại các phần lạ trong file để biết Excel API đang vướng gì
+        import zipfile, io
+        z = zipfile.ZipFile(io.BytesIO(content.content))
+        usual = ("xl/worksheets/sheet", "xl/worksheets/_rels/", "xl/theme/", "xl/styles.xml", "xl/workbook.xml",
+                 "xl/_rels/", "xl/sharedStrings.xml", "xl/calcChain.xml", "docProps/", "_rels/", "[Content_Types].xml",
+                 "xl/externalLinks/", "xl/printerSettings/", "xl/drawings/drawing", "xl/drawings/_rels/", "xl/media/")
+        odd = sorted({n.rsplit("/", 1)[0] + "/" + re.sub(r"\d+", "N", n.rsplit("/", 1)[-1])
+                      for n in z.namelist() if not n.startswith(usual)})
+        print(f"[{target['path']}] Các phần khác trong file: {', '.join(odd) or '(không có)'}")
         return False
 
     stamp = (datetime.datetime.utcnow() + datetime.timedelta(hours=7)).strftime("%Y%m%d-%H%M")
