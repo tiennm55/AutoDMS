@@ -209,3 +209,137 @@ def write_range(xlsx_bytes, sheet_name, start_row, start_col, values):
             else:
                 zout.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
     return out.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Gỡ form controls / ActiveX khỏi file .xlsx để Excel API (Graph) sửa được lại.
+# ---------------------------------------------------------------------------
+NS_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+CTRL_REL_TYPES = (NS_REL + "/ctrlProp", NS_REL + "/control")
+CTRL_PART_PREFIXES = ("xl/ctrlProps/", "xl/activeX/")
+
+
+def _remove_with_wrapper(el):
+    """Xoá el; nếu el nằm trong mc:AlternateContent thì xoá cả khối đó."""
+    node = el
+    while node.getparent() is not None and node.getparent().tag in (
+            "{%s}Choice" % NS_MC, "{%s}Fallback" % NS_MC, "{%s}AlternateContent" % NS_MC):
+        node = node.getparent()
+    node.getparent().remove(node)
+
+
+def _strip_vml(vml_bytes):
+    """Bỏ các shape là control trong file VML (giữ lại ghi chú/comment). Trả về (bytes, còn shape không)."""
+    root = etree.fromstring(vml_bytes)
+    x = "urn:schemas-microsoft-com:office:excel"
+    v = "urn:schemas-microsoft-com:vml"
+    removed = 0
+    for shape in list(root.iter("{%s}shape" % v)):
+        cd = shape.find("{%s}ClientData" % x)
+        if cd is not None and cd.get("ObjectType") != "Note":
+            shape.getparent().remove(shape)
+            removed += 1
+    left = len(list(root.iter("{%s}shape" % v)))
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8"), left, removed
+
+
+def _strip_drawing(drawing_bytes):
+    """Bỏ các anchor là control (shape có a14:compatExt) trong drawing. Trả về (bytes, số đã bỏ)."""
+    root = etree.fromstring(drawing_bytes)
+    removed = 0
+    for ext in list(root.iter("{http://schemas.microsoft.com/office/drawing/2010/main}compatExt")):
+        anchor = ext
+        while anchor is not None and not etree.QName(anchor).localname.endswith("Anchor"):
+            anchor = anchor.getparent()
+        if anchor is not None and anchor.getparent() is not None:
+            _remove_with_wrapper(anchor)
+            removed += 1
+    return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True), removed
+
+
+def strip_controls(xlsx_bytes):
+    """Trả về (bytes mới, danh sách mô tả những gì đã gỡ). Không có control thì trả về bytes cũ."""
+    zin = zipfile.ZipFile(io.BytesIO(xlsx_bytes))
+    names = set(zin.namelist())
+    replaced, dropped, report = {}, set(), []
+
+    for part in sorted(n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)):
+        rels_part = _rels_path(part)
+        if rels_part not in names:
+            continue
+        sheet = etree.fromstring(zin.read(part))
+        rels = etree.fromstring(zin.read(rels_part))
+        rel_by_id = {r.get("Id"): r for r in rels}
+        changed = False
+
+        n_ctrl = 0
+        for ctrls in list(sheet.iter(M + "controls")):
+            n_ctrl += len(list(ctrls.iter(M + "control")))
+            _remove_with_wrapper(ctrls)
+            changed = True
+        for r in list(rels):
+            if r.get("Type") in CTRL_REL_TYPES:
+                dropped.add(_resolve(part, r.get("Target")))
+                rels.remove(r)
+                changed = True
+
+        # Form control kiểu cũ nằm trong VML (legacyDrawing)
+        for ld in list(sheet.iter(M + "legacyDrawing")):
+            rid = ld.get("{%s}id" % NS_REL)
+            r = rel_by_id.get(rid)
+            if r is None:
+                continue
+            vml_part = _resolve(part, r.get("Target"))
+            if vml_part not in names:
+                continue
+            vml, left, removed = _strip_vml(zin.read(vml_part))
+            if removed:
+                n_ctrl += removed
+                if left:
+                    replaced[vml_part] = vml
+                else:
+                    ld.getparent().remove(ld)
+                    rels.remove(r)
+                    dropped.add(vml_part)
+                changed = True
+
+        # Hình vẽ đại diện control trong drawing (Excel 2010+)
+        for r in rels:
+            if r.get("Type") == NS_REL + "/drawing":
+                d_part = _resolve(part, r.get("Target"))
+                if d_part in names:
+                    data, removed = _strip_drawing(zin.read(d_part))
+                    if removed:
+                        replaced[d_part] = data
+                        changed = True
+
+        if changed:
+            replaced[part] = etree.tostring(sheet, xml_declaration=True, encoding="UTF-8", standalone=True)
+            replaced[rels_part] = etree.tostring(rels, xml_declaration=True, encoding="UTF-8", standalone=True)
+            report.append(f"{part}: gỡ {n_ctrl} control")
+
+    # Gỡ luôn các part control/ActiveX còn sót và rels của chúng
+    for n in names:
+        if n.startswith(CTRL_PART_PREFIXES):
+            dropped.add(n)
+    if not report and not dropped:
+        return xlsx_bytes, []
+
+    ct = etree.fromstring(zin.read("[Content_Types].xml"))
+    for o in list(ct):
+        if o.get("PartName", "").lstrip("/") in dropped:
+            ct.remove(o)
+    replaced["[Content_Types].xml"] = etree.tostring(ct, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zout:
+        for info in zin.infolist():
+            if info.filename in dropped or (info.filename.startswith(CTRL_PART_PREFIXES)):
+                continue
+            data = replaced.get(info.filename)
+            if data is None:
+                zout.writestr(info, zin.read(info.filename))
+            else:
+                zout.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
+    report.append(f"bỏ {len(dropped)} part control/ActiveX")
+    return out.getvalue(), report

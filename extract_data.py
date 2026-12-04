@@ -6,7 +6,8 @@ import traceback
 import datetime # Bổ sung thư viện xử lý thời gian
 from urllib.parse import quote
 from python_calamine import CalamineWorkbook
-from xlsx_patch import write_range
+import time
+from xlsx_patch import write_range, strip_controls
 
 # File DMS do Power Automate đẩy lên repo. Từ 11/2026 file gốc là .xlsb.
 # Có DMS_Input.xlsb thì dùng file đó, không thì dùng DMS_Input.xlsx.
@@ -109,6 +110,43 @@ def paste_by_file(base_url, auth, target, data_values):
         raise Exception(f"Upload lỗi HTTP {up.status_code}{hint}: {up.text[:300]}")
 
 
+BACKUP_FOLDER = "Backup_GoControl"  # bản gốc trước khi gỡ control, ở gốc OneDrive
+
+
+def remove_controls(base_url, auth, target):
+    """Gỡ form controls/ActiveX khỏi file đích để Excel API sửa được lại.
+    Lưu bản gốc vào BACKUP_FOLDER trước. Trả về True nếu đã gỡ được gì đó."""
+    meta = requests.get(f"{base_url}?$select=id,eTag", headers=auth, timeout=60)
+    meta.raise_for_status()
+    etag = meta.json()["eTag"]
+    content = requests.get(f"{base_url}:/content", headers=auth, timeout=300)
+    content.raise_for_status()
+    new_bytes, report = strip_controls(content.content)
+    if not report:
+        print(f"[{target['path']}] Không tìm thấy form control/ActiveX nào để gỡ.")
+        return False
+
+    stamp = (datetime.datetime.utcnow() + datetime.timedelta(hours=7)).strftime("%Y%m%d-%H%M")
+    stem, ext = os.path.splitext(os.path.basename(target["path"]))
+    backup_path = f"{BACKUP_FOLDER}/{stem} (truoc go control {stamp}){ext}"
+    root = base_url.split("/root:")[0] + "/root:"
+    bk = requests.put(f"{root}/{quote(backup_path)}:/content", data=content.content, headers=auth, timeout=300)
+    bk.raise_for_status()
+    print(f"[{target['path']}] Đã lưu bản gốc: {backup_path}")
+
+    up = requests.put(
+        f"{base_url}:/content", data=new_bytes,
+        headers={**auth, "If-Match": etag,
+                 "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+        timeout=300,
+    )
+    if up.status_code not in [200, 201]:
+        raise Exception(f"Upload file đã gỡ control lỗi HTTP {up.status_code}: {up.text[:300]}")
+    print(f"[{target['path']}] Đã gỡ control: {'; '.join(report)}")
+    time.sleep(10)  # chờ Excel Online nhận bản mới
+    return True
+
+
 def update_preserve_link():
     try:
         # 1. Đọc và chốt vùng dữ liệu
@@ -148,8 +186,18 @@ def update_preserve_link():
             if patch_response.status_code in [200, 204]:
                 print(f"[{target['path']}] Thành công: Đã dán xong dữ liệu, Link gốc được giữ nguyên an toàn!")
             elif is_unsupported_workbook(patch_response):
-                print(f"[{target['path']}] Excel API không sửa được vì file có form controls/ActiveX. "
-                      "Chuyển sang sửa trực tiếp file...")
+                print(f"[{target['path']}] Excel API không sửa được vì file có form controls/ActiveX. Đang gỡ control...")
+                auth = {'Authorization': headers['Authorization']}
+                try:
+                    if remove_controls(base_url, auth, target):
+                        retry = requests.patch(update_url, json={"values": data_values}, headers=headers)
+                        if retry.status_code in [200, 204]:
+                            print(f"[{target['path']}] Thành công sau khi gỡ control: đã dán xong dữ liệu.")
+                            continue
+                        print(f"[{target['path']}] Gỡ control xong nhưng Excel API vẫn từ chối: {retry.text[:300]}")
+                except Exception as e:
+                    print(f"[{target['path']}] Gỡ control lỗi: {e}")
+                print(f"[{target['path']}] Chuyển sang sửa trực tiếp file...")
                 try:
                     paste_by_file(base_url, {'Authorization': headers['Authorization']}, target, data_values)
                     print(f"[{target['path']}] Thành công (sửa trực tiếp file): đã dán xong, control và link được giữ nguyên.")
