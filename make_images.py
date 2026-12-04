@@ -85,7 +85,7 @@ def pin_today(auth):
     print(f"Thay TODAY() bằng {literal} ở {len(cells)} ô:")
     for sheet, cell, f in cells:
         r = set_formula(book, auth, sheet, cell, re.sub(r"TODAY\(\)", literal, f, flags=re.I))
-        if r.status_code == 400 and "Unsupported" in r.text:
+        if r.status_code >= 400 and "Unsupported" in r.text:
             print("Excel API không sửa được file (có form controls/ActiveX), bỏ qua bước thay TODAY().")
             return book, []
     time.sleep(30)  # chờ OneDrive lưu trước khi xuất PDF

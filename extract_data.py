@@ -83,7 +83,8 @@ def read_input_rows():
 
 def is_unsupported_workbook(response):
     # Excel API từ chối sửa file có form controls / ActiveX
-    return response.status_code == 400 and (
+    # (mã HTTP không cố định, nên nhận theo mã lỗi trong nội dung)
+    return response.status_code >= 400 and (
         "UnsupportedFeatureEditWarning" in response.text or "unsupportedWorkbook" in response.text
     )
 
@@ -206,7 +207,7 @@ def update_preserve_link():
                     errors.append(target['path'])
             else:
                 # Ghi lỗi rồi làm tiếp file sau, để một file lỗi không chặn file còn lại
-                print(f"[{target['path']}] Lỗi khi đẩy qua Excel API: {patch_response.text}")
+                print(f"[{target['path']}] Lỗi khi đẩy qua Excel API (HTTP {patch_response.status_code}): {patch_response.text}")
                 errors.append(target['path'])
 
         if errors:
