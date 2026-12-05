@@ -8,9 +8,11 @@ import requests
 
 def main():
     token = os.environ.get("ZALO_BOT_TOKEN", "")
-    chat_ids = [c.strip() for c in os.environ.get("ZALO_NOTIFY_CHAT_IDS", "").split(",") if c.strip()]
+    # Chưa có ZALO_NOTIFY_CHAT_IDS thì gửi tới cùng người nhận ảnh DMS (ZALO_CHAT_IDS)
+    ids = os.environ.get("ZALO_NOTIFY_CHAT_IDS", "").strip() or os.environ.get("ZALO_CHAT_IDS", "")
+    chat_ids = [c.strip() for c in ids.split(",") if c.strip()]
     if not token or not chat_ids:
-        print("Thiếu ZALO_BOT_TOKEN hoặc ZALO_NOTIFY_CHAT_IDS, bỏ qua thông báo Zalo")
+        print("Thiếu ZALO_BOT_TOKEN hoặc người nhận (ZALO_NOTIFY_CHAT_IDS / ZALO_CHAT_IDS), bỏ qua thông báo Zalo")
         return
     path = os.environ.get("SRC_PATH", "").replace("\\", "/").strip().strip('"')
     name = path.rsplit("/", 1)[-1] or path

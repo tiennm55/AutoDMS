@@ -86,6 +86,7 @@ jobs:
         env:
           ZALO_BOT_TOKEN: ${{ secrets.ZALO_BOT_TOKEN }}
           ZALO_NOTIFY_CHAT_IDS: ${{ secrets.ZALO_NOTIFY_CHAT_IDS }}
+          ZALO_CHAT_IDS: ${{ secrets.ZALO_CHAT_IDS }}
           SRC_PATH: ${{ github.event.client_payload.path || inputs.path }}
           JOB_STATUS: ${{ job.status }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
