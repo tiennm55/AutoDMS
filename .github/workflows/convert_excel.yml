@@ -38,6 +38,7 @@ jobs:
           sparse-checkout: |
             excel_convert.py
             convert_sharepoint.py
+            notify_zalo.py
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-python@v5
@@ -77,3 +78,16 @@ jobs:
         run: |
           echo "### Đổi .xlsx: \`$SRC_PATH\`" >> "$GITHUB_STEP_SUMMARY"
           echo "Kết quả: $JOB_STATUS" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Báo tên file qua Zalo
+        # Thông báo GitHub trên điện thoại chỉ hiện tên workflow, không hiện tên file, nên gửi thêm 1 tin Zalo.
+        if: always()
+        continue-on-error: true
+        env:
+          ZALO_BOT_TOKEN: ${{ secrets.ZALO_BOT_TOKEN }}
+          ZALO_NOTIFY_CHAT_IDS: ${{ secrets.ZALO_NOTIFY_CHAT_IDS }}
+          ZALO_CHAT_IDS: ${{ secrets.ZALO_CHAT_IDS }}
+          SRC_PATH: ${{ github.event.client_payload.path || inputs.path }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python notify_zalo.py
