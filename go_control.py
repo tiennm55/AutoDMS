@@ -7,7 +7,12 @@ token = get_token()
 auth = {"Authorization": f"Bearer {token}"}
 for target in TARGETS:
     base_url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/root:/{quote(target['path'])}"
-    remove_controls(base_url, auth, target)
+    try:
+        remove_controls(base_url, auth, target)
+    except Exception as e:
+        print(f"[{target['path']}] Lỗi: {e}")
+        if "423" in str(e):
+            print(f"[{target['path']}] File đang mở ở đâu đó (Excel trên máy/web). Đóng file rồi chạy lại.")
     # Kiểm tra Excel API đã mở được chưa
     import requests
     r = requests.get(f"{base_url}:/workbook/worksheets?$select=name", headers=auth, timeout=120)
