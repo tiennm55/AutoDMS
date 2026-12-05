@@ -1,0 +1,22 @@
+name: Gỡ lỗi Excel Online khỏi file DMS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/go-anh-ghi-chu-*']
+    paths: ['.github/workflows/go_control.yml', 'go_control.py', 'xlsx_patch.py']
+
+jobs:
+  strip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install python-calamine lxml msal requests
+      - env:
+          TENANT_ID: ${{ secrets.TENANT_ID }}
+          CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
+        run: python go_control.py

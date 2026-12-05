@@ -233,12 +233,24 @@ def _strip_vml(vml_bytes):
     root = etree.fromstring(vml_bytes)
     x = "urn:schemas-microsoft-com:office:excel"
     v = "urn:schemas-microsoft-com:vml"
+    o = "urn:schemas-microsoft-com:office:office"
     removed = 0
     for shape in list(root.iter("{%s}shape" % v)):
         cd = shape.find("{%s}ClientData" % x)
         if cd is not None and cd.get("ObjectType") != "Note":
             shape.getparent().remove(shape)
             removed += 1
+            continue
+        # Ghi chú có ảnh làm nền: Excel Online coi như control và không cho sửa file.
+        # Bỏ ảnh nền, giữ lại ghi chú (nền vàng mặc định).
+        for fill in shape.findall("{%s}fill" % v):
+            if fill.get("{%s}relid" % o) or fill.get("{%s}href" % o):
+                ref = (shape.find("{%s}ClientData" % x).findtext("{%s}Row" % x, "?") if cd is not None else "?")
+                for attr in ("{%s}relid" % o, "{%s}href" % o, "{%s}title" % o, "type", "size", "aspect",
+                             "origin", "position", "recolor"):
+                    fill.attrib.pop(attr, None)
+                fill.set("color2", "#ffffe1")
+                removed += 1
     left = len(list(root.iter("{%s}shape" % v)))
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8"), left, removed
 
@@ -297,6 +309,14 @@ def strip_controls(xlsx_bytes):
                 n_ctrl += removed
                 if left:
                     replaced[vml_part] = vml
+                    vml_rels = _rels_path(vml_part)
+                    if vml_rels in names:
+                        vr = etree.fromstring(zin.read(vml_rels))
+                        vml_text = vml.decode("utf-8", "ignore")
+                        for rr in list(vr):
+                            if f'"{rr.get("Id")}"' not in vml_text:
+                                vr.remove(rr)
+                        replaced[vml_rels] = etree.tostring(vr, xml_declaration=True, encoding="UTF-8", standalone=True)
                 else:
                     ld.getparent().remove(ld)
                     rels.remove(r)
